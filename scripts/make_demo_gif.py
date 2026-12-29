@@ -92,9 +92,13 @@ def main():
     ap.add_argument("--depth-model", required=True,
                     help="local Depth Anything V2 ONNX file")
     ap.add_argument("--output", default="outputs/visualization.gif")
-    ap.add_argument("--render-robot", action="store_true",
-                    help="render the real SO-101 mesh (needs OpenGL; "
-                         "works on a normal Mac/PC, not headless CI)")
+    ap.add_argument("--render-robot", action="store_true", default=True,
+                    help="render the real SO-101 mesh in the side view "
+                         "(default; needs OpenGL, works on a normal "
+                         "Mac/PC, not headless CI)")
+    ap.add_argument("--skeleton", action="store_true",
+                    help="force the skeleton side view instead of the "
+                         "rendered SO-101")
     ap.add_argument("--every", type=int, default=3,
                     help="keep every Nth frame in the GIF")
     args = ap.parse_args()
@@ -125,7 +129,7 @@ def main():
         return (int(700 + p[0] * 700), int(620 - p[2] * 700))
 
     renderer = None
-    if args.render_robot:
+    if args.render_robot and not args.skeleton:
         try:
             renderer = mujoco.Renderer(model, 360, 640)
         except Exception as e:
