@@ -16,6 +16,18 @@ right: depth estimated from that single video. Bottom: the same motion
 retargeted to the SO-101 in MuJoCo, top and side views. No
 teleoperation, no depth camera, no markers in this demo.*
 
+## Two flows
+
+**Flow 1 — Test from one video.** One hand video → simulation gate →
+visualize/GIF → replay that episode on the real SO-101. Steps 1–5,
+then step 7. Proves the pipeline and your calibration. No dataset,
+no training.
+
+**Flow 2 — Create a LeRobot dataset for SO-101.** Many hand videos →
+export episodes → write a LeRobot-format dataset → train ACT → roll
+the policy out on the robot. Steps 6, 8 and 9, after Flow 1 works.
+This is the product flow: teach by showing, no leader arm.
+
 ## Why
 
 Teleoperation is the bottleneck for teaching small robot arms at home:
