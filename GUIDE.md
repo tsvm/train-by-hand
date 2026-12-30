@@ -214,10 +214,17 @@ to that one video — verify on the next recording with
 `scripts/compare_gripper_signals.py` before trusting them generally.
 Position still comes from the thumb-index midpoint either way.
 
-Convert (run where LeRobot is installed):
+Convert, in two steps (MediaPipe needs numpy<2, LeRobot 0.7.1 needs
+numpy>=2, so they cannot share an environment):
 ```bash
-.venv/bin/python scripts/videos_to_dataset.py \
-  --videos 'videos/*.mp4' --calibration outputs/calibration.json \
+# Step 1, train-by-hand env: videos -> validated episode exports
+conda activate train-by-hand
+python -m app.cli export-episodes --videos 'videos/*.mp4' \
+  --calibration examples/home_top_down_calibration.json \
+  --task 'Move the banana to the plate' --depth-model depth.onnx
+# Step 2, lerobot-tbh env: exports -> LeRobot dataset
+conda activate lerobot-tbh
+python -m app.cli write-dataset --episodes outputs/episodes \
   --task 'Move the banana to the plate' \
   --repo-id tsvetomila/train-by-hand-banana \
   --root outputs/lerobot_dataset
@@ -238,12 +245,11 @@ from the depth signal's 10th/90th percentiles between assumed
 `depth_z_high_m` from known heights replaces that assumption.
 
 ```bash
-.venv/bin/python scripts/videos_to_dataset.py \
-  --videos 'videos/*.mp4' --calibration outputs/calibration.json \
-  --depth-model outputs/depth_anything_v2_small_quantized.onnx \
-  --task 'Move the banana to the plate' \
-  --repo-id tsvetomila/train-by-hand-banana \
-  --root outputs/lerobot_dataset
+conda activate train-by-hand
+python -m app.cli export-episodes --videos 'videos/*.mp4' \
+  --calibration examples/home_top_down_calibration.json \
+  --depth-model depth.onnx \
+  --task 'Move the banana to the plate'
 ```
 
 What it does, in order: Depth Anything V2 relative depth per sampled
@@ -314,7 +320,7 @@ This tests exactly what training consumes, including units.
 conda create -y -n so101 python=3.12
 conda activate so101
 conda install ffmpeg=7.1.1 -c conda-forge
-pip install 'lerobot[training,hardware]==0.7.1'
+pip install 'lerobot[training,hardware,serial-motors]==0.7.1'
 pip install mujoco==3.6.0
 python -m mujoco.viewer --mjcf=model/scene.xml
 ```

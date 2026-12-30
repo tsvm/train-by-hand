@@ -139,7 +139,7 @@ the episode is not ready for the robot, whatever the numbers say.
 conda create -y -n lerobot-tbh python=3.12
 conda activate lerobot-tbh
 conda install ffmpeg=7.1.1 -c conda-forge
-pip install 'lerobot[training,hardware]==0.7.1'
+pip install 'lerobot[training,hardware,serial-motors]==0.7.1'
 pip install mujoco==3.6.0 -r requirements.txt
 ```
 
@@ -220,6 +220,9 @@ raised, clear table, hand near power, watch the arm.
 - `No module named app.cli` — you are not in the repository root,
   or `app/cli.py` is missing. `cd` to the clone root and check
   `ls app/cli.py`.
+- `'rustypot' is required but not installed` — the LeRobot environment
+  is missing the serial-motors extra. In `lerobot-tbh`:
+  `pip install 'lerobot[serial-motors]==0.7.1'`
 - `Load model from depth.onnx failed` — step 2 was skipped, or the
   file is not in the repository root.
 - MediaPipe import errors in `lerobot-tbh`, LeRobot errors in
