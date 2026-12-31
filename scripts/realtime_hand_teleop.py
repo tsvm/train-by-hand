@@ -8,6 +8,12 @@ Two cameras:
 Modes:
   sim (default)   hand drives MuJoCo viewer
   --robot         hand drives real SO-101 via LeRobot (explicit opt-in)
+  --robot --sim   both at once: real arm + MuJoCo mirror
+
+Debug window (always): hand image with used landmarks highlighted
+(0 wrist, 4 thumb tip, 8 index tip, 9 middle MCP, grasp midpoint,
+opposition ratio), estimated depth panel with --depth-model,
+target/gripper/FPS readout.
 
 Recording: with --scene-camera + --record-root + --repo-id + --task,
 each run records one LeRobot episode: scene image, state=command at t,
@@ -91,6 +97,46 @@ def command_to_action(command):
             for i, name in enumerate(JOINT_NAMES)}
 
 
+USED = {0: ("wrist", (255, 200, 0)), 4: ("thumb", (0, 0, 255)),
+        8: ("index", (0, 180, 0)), 9: ("midMCP", (255, 0, 255))}
+
+
+def draw_used_landmarks(cv2, frame, lm):
+    h, w = frame.shape[:2]
+    pts = [(int(p.x * w), int(p.y * h)) for p in lm]
+    for i, pt in enumerate(pts):
+        if i not in USED:
+            cv2.circle(frame, pt, 3, (160, 160, 160), -1)
+    grasp = ((pts[4][0] + pts[8][0]) // 2, (pts[4][1] + pts[8][1]) // 2)
+    cv2.line(frame, pts[4], pts[8], (0, 255, 255), 2)
+    cv2.line(frame, pts[4], pts[9], (255, 0, 255), 2)
+    cv2.line(frame, pts[0], pts[9], (255, 200, 0), 2)
+    for i, (label, colour) in USED.items():
+        cv2.circle(frame, pts[i], 8, colour, -1)
+        cv2.putText(frame, f"{i} {label}", (pts[i][0] + 10, pts[i][1]),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, colour, 2)
+    cv2.drawMarker(frame, grasp, (0, 255, 255), cv2.MARKER_CROSS, 24, 3)
+    scale = np.linalg.norm(np.array(pts[0]) - np.array(pts[9]))
+    ratio = np.linalg.norm(np.array(pts[4]) - np.array(pts[9])) / max(scale, 1e-9)
+    cv2.putText(frame, f"opposition {ratio:.2f} low=close",
+                (10, h - 15), cv2.FONT_HERSHEY_SIMPLEX, 0.7,
+                (255, 255, 255), 2)
+
+
+def make_depth_panel(cv2, sess, frame):
+    img = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), (518, 294))
+    x = (img.astype(np.float32) / 255 - [0.485, 0.456, 0.406]) / \
+        [0.229, 0.224, 0.225]
+    d = np.squeeze(sess.run(
+        None, {"pixel_values": x.transpose(2, 0, 1)[None].astype(np.float32)}
+    )[0])
+    dn = cv2.normalize(d, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+    panel = cv2.applyColorMap(dn, cv2.COLORMAP_INFERNO)
+    cv2.putText(panel, "estimated depth", (10, 30),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+    return panel
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--hand-camera", type=int, required=True)
@@ -98,6 +144,12 @@ def main() -> int:
     ap.add_argument("--calibration", required=True)
     ap.add_argument("--robot", action="store_true",
                     help="drive real arm; default is MuJoCo sim")
+    ap.add_argument("--sim", action="store_true",
+                    help="also show MuJoCo sim (with --robot: both)")
+    ap.add_argument("--depth-model",
+                    help="Depth Anything ONNX for live depth panel")
+    ap.add_argument("--depth-every", type=int, default=3,
+                    help="run depth every N frames (default 3)")
     ap.add_argument("--port")
     ap.add_argument("--robot-id", default="black_arm")
     ap.add_argument("--fps", type=float, default=20.0)
@@ -140,6 +192,14 @@ def main() -> int:
                                      min_detection_confidence=0.5,
                                      min_tracking_confidence=0.5)
 
+    depth_sess = None
+    if args.depth_model:
+        import onnxruntime as ort
+        depth_sess = ort.InferenceSession(
+            args.depth_model, providers=["CPUExecutionProvider"])
+    depth_panel = None
+    frame_i = 0
+
     robot = None
     viewer = None
     data = None
@@ -153,7 +213,7 @@ def main() -> int:
             max_relative_target=args.max_relative_target))
         robot.connect()
         print("Real arm connected. Workspace clear? Hand on power. q stops.")
-    else:
+    if args.sim or not args.robot:
         import mujoco
         import mujoco.viewer
         data = mujoco.MjData(model)
@@ -186,7 +246,7 @@ def main() -> int:
                 command, target = controller.step(landmark_frame)
                 if robot is not None:
                     robot.send_action(command_to_action(command))
-                else:
+                if viewer is not None:
                     import mujoco
                     q = np.deg2rad(command[:5])
                     gripper_rad = np.interp(command[5], [0, 100],
@@ -197,7 +257,9 @@ def main() -> int:
                     viewer.sync()
                 if record and scene_img is not None:
                     recorded.append((scene_img, command.copy()))
-                cv2.putText(frame, f"target {np.round(target,2)}", (10, 30),
+                draw_used_landmarks(cv2, frame, lm)
+                cv2.putText(frame, f"target {np.round(target,2)} "
+                            f"gripper {command[5]:.0f}", (10, 30),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
             else:
                 cv2.putText(frame, "NO HAND - holding", (10, 30),
@@ -205,7 +267,14 @@ def main() -> int:
                 if time.monotonic() - last_hand > args.hand_lost_timeout:
                     print("Hand lost too long; stopping.")
                     break
-            cv2.imshow("hand camera (q to stop)", frame)
+            frame_i += 1
+            if depth_sess is not None and frame_i % args.depth_every == 0:
+                depth_panel = make_depth_panel(cv2, depth_sess, frame)
+            debug = cv2.resize(frame, (640, 480))
+            if depth_panel is not None:
+                debug = np.hstack([debug, cv2.resize(depth_panel, (640, 480))])
+            cv2.imshow("teleop debug: hand + landmarks | depth (q stop)",
+                       debug)
             if cv2.waitKey(1) & 0xFF in (ord("q"), 27):
                 break
             if viewer is not None and not viewer.is_running():
