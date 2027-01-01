@@ -35,6 +35,9 @@ Examples:
 """
 import argparse
 import json
+import os
+import struct
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -137,6 +140,57 @@ def make_depth_panel(cv2, sess, frame):
     return panel
 
 
+class DebugWindow:
+    """OpenCV window in a child process.
+
+    On macOS the MuJoCo viewer needs mjpython (main thread), and
+    cv2.imshow in that process crashes with an unknown C++ exception.
+    So frames go to a plain-python child that owns the window.
+    """
+
+    VIEWER = (
+        "import sys,struct,cv2,numpy as np\n"
+        "while True:\n"
+        " h=sys.stdin.buffer.read(4)\n"
+        " if len(h)<4: break\n"
+        " n=struct.unpack('<I',h)[0]\n"
+        " buf=sys.stdin.buffer.read(n)\n"
+        " if len(buf)<n: break\n"
+        " img=cv2.imdecode(np.frombuffer(buf,np.uint8),cv2.IMREAD_COLOR)\n"
+        " cv2.imshow('teleop debug: hand + landmarks | depth (q in terminal)',img)\n"
+        " cv2.waitKey(1)\n"
+    )
+
+    def __init__(self, cv2):
+        self.cv2 = cv2
+        exe = sys.executable
+        if os.path.basename(exe).startswith("mjpython"):
+            exe = os.path.join(os.path.dirname(exe), "python")
+        self.proc = subprocess.Popen(
+            [exe, "-c", self.VIEWER], stdin=subprocess.PIPE)
+
+    def show(self, frame):
+        if self.proc.poll() is not None:
+            return
+        ok, buf = self.cv2.imencode(
+            ".jpg", frame, [self.cv2.IMWRITE_JPEG_QUALITY, 70])
+        if not ok:
+            return
+        try:
+            self.proc.stdin.write(struct.pack("<I", len(buf)))
+            self.proc.stdin.write(buf.tobytes())
+            self.proc.stdin.flush()
+        except (BrokenPipeError, OSError):
+            pass
+
+    def close(self):
+        try:
+            self.proc.stdin.close()
+            self.proc.wait(timeout=2)
+        except Exception:
+            self.proc.kill()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--hand-camera", type=int, required=True)
@@ -218,8 +272,9 @@ def main() -> int:
         import mujoco.viewer
         data = mujoco.MjData(model)
         viewer = mujoco.viewer.launch_passive(model, data)
-        print("MuJoCo teleop. Move pinch in hand camera. q stops.")
+        print("MuJoCo teleop. Move pinch in hand camera. Ctrl+C stops.")
 
+    debug_window = DebugWindow(cv2)
     recorded = []  # (scene_image_rgb, command_deg)
     last_hand = time.monotonic()
     period = 1.0 / args.fps
@@ -273,16 +328,14 @@ def main() -> int:
             debug = cv2.resize(frame, (640, 480))
             if depth_panel is not None:
                 debug = np.hstack([debug, cv2.resize(depth_panel, (640, 480))])
-            cv2.imshow("teleop debug: hand + landmarks | depth (q stop)",
-                       debug)
-            if cv2.waitKey(1) & 0xFF in (ord("q"), 27):
-                break
+            debug_window.show(debug)
             if viewer is not None and not viewer.is_running():
                 break
             elapsed = time.monotonic() - t0
             if elapsed < period:
                 time.sleep(period - elapsed)
     finally:
+        debug_window.close()
         hand_cap.release()
         if scene_cap is not None:
             scene_cap.release()
