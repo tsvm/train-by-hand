@@ -210,7 +210,8 @@ def main() -> int:
     ap.add_argument("--smooth-alpha", type=float, default=0.35)
     ap.add_argument("--max-joint-step-deg", type=float, default=4.0)
     ap.add_argument("--max-relative-target", type=float, default=5.0)
-    ap.add_argument("--hand-lost-timeout", type=float, default=2.0)
+    ap.add_argument("--hand-lost-timeout", type=float, default=30.0,
+                    help="stop after hand unseen this long (default 30s)")
     ap.add_argument("--record-root")
     ap.add_argument("--repo-id")
     ap.add_argument("--task")
