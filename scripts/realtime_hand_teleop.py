@@ -202,6 +202,12 @@ def main() -> int:
                     help="also show MuJoCo sim (with --robot: both)")
     ap.add_argument("--depth-model",
                     help="Depth Anything ONNX for live depth panel")
+    ap.add_argument("--gripper-mode", choices=["pinch", "thumb_opposition"],
+                    help="override calibration gripper mode")
+    ap.add_argument("--opposition-close", type=float)
+    ap.add_argument("--opposition-open", type=float)
+    ap.add_argument("--pinch-close-px", type=float)
+    ap.add_argument("--pinch-open-px", type=float)
     ap.add_argument("--depth-every", type=int, default=3,
                     help="run depth every N frames (default 3)")
     ap.add_argument("--port")
@@ -233,6 +239,14 @@ def main() -> int:
         return 2
 
     calibration = json.loads(Path(args.calibration).read_text())
+    if args.gripper_mode:
+        calibration["gripper_mode"] = args.gripper_mode
+    for key, val in [("opposition_close_ratio", args.opposition_close),
+                     ("opposition_open_ratio", args.opposition_open),
+                     ("pinch_close_px", args.pinch_close_px),
+                     ("pinch_open_px", args.pinch_open_px)]:
+        if val is not None:
+            calibration[key] = val
     model = load_model(str(SCENE))
     controller = TeleopController(model, calibration, args.smooth_alpha,
                                   args.max_joint_step_deg)
